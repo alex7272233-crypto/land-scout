@@ -1,131 +1,132 @@
 <!DOCTYPE html>
-<html>
+<html lang="ru">
 <head>
-<meta charset="utf-8">
-<title>Land Scout — выбор участка</title>
-
-<!-- Leaflet: стили и библиотека -->
-<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
-<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
-
-<style>
-  html, body { margin: 0; height: 100%; }
-  #map { height: 100%; }
-  .panel {
-    position: absolute; top: 10px; right: 10px; z-index: 1000;
-    background: white; padding: 12px; border-radius: 8px;
-    box-shadow: 0 2px 8px rgba(0,0,0,.25); font: 14px sans-serif;
-    display: flex; flex-direction: column; gap: 8px; width: 220px;
-  }
-  button { padding: 6px 10px; cursor: pointer; }
-  #status { color: #555; font-size: 13px; }
-</style>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Land Scout</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+  <script src="https://telegram.org/js/telegram-web-app.js"></script>
+  <style>
+    html, body { margin: 0; height: 100%; font-family: Arial, sans-serif; }
+    #map { height: 100%; }
+    #panel {
+      position: absolute; top: 10px; right: 10px; z-index: 1000;
+      background: #fff; padding: 10px; border-radius: 8px;
+      box-shadow: 0 2px 8px rgba(0,0,0,.3); width: 230px;
+    }
+    #panel button { display: block; width: 100%; margin: 4px 0; padding: 8px; }
+    #info { font-size: 13px; color: #333; margin-top: 6px; }
+  </style>
 </head>
 <body>
+  <div id="map"></div>
+  <div id="panel">
+    <button id="draw-btn">Рисовать участок</button>
+    <button id="finish-btn">Завершить контур</button>
+    <button id="clear-btn">Очистить</button>
+    <button id="send-btn">Скачать JSON</button>
+    <div id="info">Режим: просмотр. Нажмите «Рисовать участок».</div>
+  </div>
 
-<div id="map"></div>
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script>
+    // ==== Telegram WebApp ====
+    const tg = window.Telegram?.WebApp;
+    const inTelegram = !!(tg && tg.platform && tg.platform !== 'unknown');
+    if (inTelegram) { tg.ready(); tg.expand(); }
 
-<div class="panel">
-  <button id="btn-start">Рисовать участок</button>
-  <button id="btn-finish">Завершить контур</button>
-  <button id="btn-clear">Очистить</button>
-  <button id="btn-export">Скачать JSON</button>
-  <div id="status">Режим: просмотр. Нажмите «Рисовать участок».</div>
-</div>
-
-<script>
-// Карта с центром на Москве — замените на свой район
-const map = L.map('map').setView([55.751244, 37.618423], 13);
-
-// Подложка OpenStreetMap
-L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', {
-  maxZoom: 19,
-  attribution: 'Tiles &copy; Esri'
-}).addTo(map);
-
-
-let drawing = false;
-let closed = false;
-let points = [];           // [lat, lon]
-let polygon = null;        // текущий полигон на карте
-const status = document.getElementById('status');
-
-// Клик по карте
-map.on('click', (e) => {
-  if (!drawing) {
-    // В режиме просмотра просто показываем координаты точки
-    status.textContent = `Точка: ${e.latlng.lat.toFixed(6)}, ${e.latlng.lng.toFixed(6)}`;
-    return;
-  }
-  points.push([e.latlng.lat, e.latlng.lng]);
-  redraw();
-  status.textContent = `Точек в контуре: ${points.length}`;
-});
-
-// Подложка-полигон: при наведении показываем курсор-крестик
-map.on('mousemove', (e) => {
-  if (drawing) map.getContainer().style.cursor = 'crosshair';
-  else map.getContainer().style.cursor = '';
-});
-
-function redraw() {
-  if (polygon) { map.removeLayer(polygon); polygon = null; }
-  if (points.length === 0) return;
-
-  if (points.length === 1) {
-    polygon = L.circleMarker(points[0], { radius: 5, color: '#ff4d4d' }).addTo(map);
-  } else {
-    const latlngs = closed ? [...points, points[0]] : points;
-    polygon = L.polygon(latlngs, {
-      color: '#ff4d4d', weight: 2, fillColor: '#ff4d4d', fillOpacity: 0.15
+    // ==== Карта ====
+    const map = L.map('map').setView([55.75, 37.62], 14);
+    L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', {
+      maxZoom: 19,
+      attribution: 'Tiles &copy; Esri'
     }).addTo(map);
-  }
-}
 
-document.getElementById('btn-start').onclick = () => {
-  drawing = true; closed = false; points = [];
-  redraw();
-  status.textContent = 'Кликайте по карте — каждая точка добавляется в контур.';
-};
+    // ==== Рисование ====
+    let points = [], markers = [], poly = null, drawing = false;
 
-document.getElementById('btn-finish').onclick = () => {
-  if (points.length < 3) {
-    status.textContent = 'Нужно минимум 3 точки, чтобы замкнуть контур.';
-    return;
-  }
-  closed = true;
-  drawing = false;
-  redraw();
-  status.textContent = 'Контур замкнут. Можно скачать JSON.';
-};
+    const info = document.getElementById('info');
+    const drawBtn = document.getElementById('draw-btn');
+    const finishBtn = document.getElementById('finish-btn');
+    const clearBtn = document.getElementById('clear-btn');
+    const sendBtn = document.getElementById('send-btn');
 
-document.getElementById('btn-clear').onclick = () => {
-  points = []; closed = false; drawing = false;
-  redraw();
-  status.textContent = 'Режим: просмотр. Нажмите «Рисовать участок».';
-};
+    function getRing() {
+      if (points.length < 3) return null;
+      return points.map(p => [p.lng, p.lat]); // GeoJSON: [долгота, широта]
+    }
 
-document.getElementById('btn-export').onclick = () => {
-  if (points.length < 3) {
-    status.textContent = 'Сначала нарисуйте контур (минимум 3 точки).';
-    return;
-  }
-  const data = {
-    crs: 'WGS84',
-    type: 'Feature',
-    geometry: {
-      type: 'Polygon',
-      coordinates: [[...points.map(p => [p[1], p[0]]), [points[0][1], points[0][0]]]]
-    },
-    properties: { source: 'Land Scout MVP', created: new Date().toISOString() }
-  };
-  const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = 'land-scout-polygon.geojson';
-  a.click();
-};
-</script>
+    function redraw() {
+      if (poly) map.removeLayer(poly);
+      if (points.length >= 2) {
+        poly = L.polyline(points, { color: '#ff6600', weight: 3 }).addTo(map);
+      }
+    }
+
+    drawBtn.onclick = () => {
+      drawing = true;
+      info.textContent = 'Режим: рисование. Кликайте по карте.';
+    };
+
+    map.on('click', e => {
+      if (!drawing) return;
+      points.push(e.latlng);
+      markers.push(L.marker(e.latlng).addTo(map));
+      redraw();
+      info.textContent = 'Точек: ' + points.length;
+    });
+
+    finishBtn.onclick = () => {
+      if (points.length < 3) { info.textContent = 'Нужно минимум 3 точки!'; return; }
+      drawing = false;
+      if (poly) map.removeLayer(poly);
+      const ring = getRing();
+      const latlngs = points.concat([points[0]]);
+      poly = L.polygon(latlngs, { color: '#ff6600', weight: 3 }).addTo(map);
+      info.textContent = 'Контур замкнут. Точек: ' + points.length;
+      // Центр и примерная площадь
+      const cLat = latlngs.reduce((s,p) => s + p.lat, 0) / latlngs.length;
+      const cLon = latlngs.reduce((s,p) => s + p.lng, 0) / latlngs.length;
+      let area = 0;
+      const R = 6371000;
+      for (let i = 0; i < ring.length; i++) {
+        const a = ring[i], b = ring[(i+1) % ring.length];
+        const lat1 = a[1]*Math.PI/180, lat2 = b[1]*Math.PI/180;
+        const dLon = (b[0]-a[0])*Math.PI/180;
+        area += dLon * (2 + Math.sin(lat1) + Math.sin(lat2));
+      }
+      const ha = Math.abs(area) * R * R / 2 / 10000;
+      info.textContent = 'Площадь: ~' + ha.toFixed(2) + ' га';
+    };
+
+    clearBtn.onclick = () => {
+      points = []; markers.forEach(m => map.removeLayer(m)); markers = [];
+      if (poly) { map.removeLayer(poly); poly = null; }
+      drawing = false;
+      info.textContent = 'Очищено. Нажмите «Рисовать участок».';
+    };
+
+    // ==== Отправка: в Telegram — боту, в браузере — скачивание ====
+    sendBtn.onclick = () => {
+      const ring = getRing();
+      if (!ring) { alert('Сначала нарисуйте контур (минимум 3 точки)'); return; }
+      const geojson = JSON.stringify({
+        type: 'Feature',
+        geometry: { type: 'Polygon', coordinates: [ring] }
+      });
+      if (inTelegram) {
+        tg.sendData(geojson);
+      } else {
+        const blob = new Blob([geojson], { type: 'application/json' });
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(blob);
+        a.download = 'land-scout-polygon.geojson';
+        a.click();
+      }
+    };
+
+    if (inTelegram) sendBtn.textContent = 'Отправить боту';
+  </script>
 </body>
 </html>
+
