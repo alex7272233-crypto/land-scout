@@ -1,0 +1,131 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Land Scout — выбор участка</title>
+
+<!-- Leaflet: стили и библиотека -->
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+
+<style>
+  html, body { margin: 0; height: 100%; }
+  #map { height: 100%; }
+  .panel {
+    position: absolute; top: 10px; right: 10px; z-index: 1000;
+    background: white; padding: 12px; border-radius: 8px;
+    box-shadow: 0 2px 8px rgba(0,0,0,.25); font: 14px sans-serif;
+    display: flex; flex-direction: column; gap: 8px; width: 220px;
+  }
+  button { padding: 6px 10px; cursor: pointer; }
+  #status { color: #555; font-size: 13px; }
+</style>
+</head>
+<body>
+
+<div id="map"></div>
+
+<div class="panel">
+  <button id="btn-start">Рисовать участок</button>
+  <button id="btn-finish">Завершить контур</button>
+  <button id="btn-clear">Очистить</button>
+  <button id="btn-export">Скачать JSON</button>
+  <div id="status">Режим: просмотр. Нажмите «Рисовать участок».</div>
+</div>
+
+<script>
+// Карта с центром на Москве — замените на свой район
+const map = L.map('map').setView([55.751244, 37.618423], 13);
+
+// Подложка OpenStreetMap
+L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', {
+  maxZoom: 19,
+  attribution: 'Tiles &copy; Esri'
+}).addTo(map);
+
+
+let drawing = false;
+let closed = false;
+let points = [];           // [lat, lon]
+let polygon = null;        // текущий полигон на карте
+const status = document.getElementById('status');
+
+// Клик по карте
+map.on('click', (e) => {
+  if (!drawing) {
+    // В режиме просмотра просто показываем координаты точки
+    status.textContent = `Точка: ${e.latlng.lat.toFixed(6)}, ${e.latlng.lng.toFixed(6)}`;
+    return;
+  }
+  points.push([e.latlng.lat, e.latlng.lng]);
+  redraw();
+  status.textContent = `Точек в контуре: ${points.length}`;
+});
+
+// Подложка-полигон: при наведении показываем курсор-крестик
+map.on('mousemove', (e) => {
+  if (drawing) map.getContainer().style.cursor = 'crosshair';
+  else map.getContainer().style.cursor = '';
+});
+
+function redraw() {
+  if (polygon) { map.removeLayer(polygon); polygon = null; }
+  if (points.length === 0) return;
+
+  if (points.length === 1) {
+    polygon = L.circleMarker(points[0], { radius: 5, color: '#ff4d4d' }).addTo(map);
+  } else {
+    const latlngs = closed ? [...points, points[0]] : points;
+    polygon = L.polygon(latlngs, {
+      color: '#ff4d4d', weight: 2, fillColor: '#ff4d4d', fillOpacity: 0.15
+    }).addTo(map);
+  }
+}
+
+document.getElementById('btn-start').onclick = () => {
+  drawing = true; closed = false; points = [];
+  redraw();
+  status.textContent = 'Кликайте по карте — каждая точка добавляется в контур.';
+};
+
+document.getElementById('btn-finish').onclick = () => {
+  if (points.length < 3) {
+    status.textContent = 'Нужно минимум 3 точки, чтобы замкнуть контур.';
+    return;
+  }
+  closed = true;
+  drawing = false;
+  redraw();
+  status.textContent = 'Контур замкнут. Можно скачать JSON.';
+};
+
+document.getElementById('btn-clear').onclick = () => {
+  points = []; closed = false; drawing = false;
+  redraw();
+  status.textContent = 'Режим: просмотр. Нажмите «Рисовать участок».';
+};
+
+document.getElementById('btn-export').onclick = () => {
+  if (points.length < 3) {
+    status.textContent = 'Сначала нарисуйте контур (минимум 3 точки).';
+    return;
+  }
+  const data = {
+    crs: 'WGS84',
+    type: 'Feature',
+    geometry: {
+      type: 'Polygon',
+      coordinates: [[...points.map(p => [p[1], p[0]]), [points[0][1], points[0][0]]]]
+    },
+    properties: { source: 'Land Scout MVP', created: new Date().toISOString() }
+  };
+  const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = 'land-scout-polygon.geojson';
+  a.click();
+};
+</script>
+</body>
+</html>
